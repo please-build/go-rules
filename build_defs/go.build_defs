@@ -300,6 +300,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     cover = cover and CONFIG.BUILD_CONFIG == "cover"
     package = package or name
     out = package + '.a'
+    xout = package + '.x'
     link_labels = []
     src_labels = []
     private = out.startswith('_')
@@ -526,13 +527,12 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         'res': resources,
         'abi': [_abi],
     }
+    outs = {
+        'o': [out],
+        'x': [xout],
+    }
     if _abi:
-        outs = {
-            'o': [out],
-            'h': [name + '.h'],
-        }
-    else:
-        outs = [out]
+        outs['h'] = [name + '.h']
     if pgo_file:
         srcs['pgo'] = [pgo_file]
 
@@ -1773,7 +1773,9 @@ def _go_library_cmds(name, import_path:str="", complete=True, all_srcs=False, co
     """Returns the commands to run for building a Go library."""
     complete_flag = '-complete ' if complete else ''
     embed_flag = ' -embedcfg $SRCS_EMBED' if embedcfg else ''
-    out_cmd = ' -o "$OUTS_O" -symabis $SRCS_ABI -asmhdr "$OUTS_H"' if abi else ' -o "$OUT"'
+    out_cmd = ' -linkobj "$OUTS_O" -o "$OUTS_X"'
+    if abi:
+        out_cmd += ' -symabis $SRCS_ABI -asmhdr "$OUTS_H"'
     srcs_var = '$(cat _plz/named_srcs/go)' if large_package else '$SRCS_GO'
 
     if CONFIG.GO.GO_COMPILE_TOOL:
