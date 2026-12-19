@@ -126,7 +126,7 @@ var opts = struct {
 		Input        string `short:"i" long:"input" required:"true" description:"The input file tree"`
 		Output       string `short:"o" long:"output" required:"true" description:"The output file tree"`
 		ExportConfig string `short:"e" long:"export_config" required:"true" description:"The output export config file"`
-		Package      string `short:"p" long:"package" env:"PKG" required:"true" description:"The package we're in"`
+		Package      string `short:"p" long:"package" env:"PKG_DIR" required:"true" description:"The package we're in"`
 	} `command:"extract_export_info" alias:"e" description:"Extract export info from a tree of Go object files"`
 }{
 	Usage: `

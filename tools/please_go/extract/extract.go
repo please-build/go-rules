@@ -21,9 +21,12 @@ func ExportInfo(input, output, exportConfigOut, pkg string) error {
 		} else if entry.IsDir() || !strings.HasSuffix(path, ".a") {
 			return nil
 		}
-		importPath := strings.TrimSuffix(strings.TrimPrefix(path, input), ".a")
-		packageName := strings.TrimPrefix(importPath, "/")
-		_, packageName, _ = strings.Cut(packageName, "/")
+		relPath, err := filepath.Rel(input, path)
+		if err != nil {
+			return err
+		}
+		importPath := strings.TrimSuffix(relPath, ".a")
+		_, packageName, _ := strings.Cut(importPath, "/") // Trim off the leading os_arch directory
 		out := filepath.Join(output, importPath) + ".x"
 		fmt.Fprintf(&exportConfig, "packagefile %s=%s/%s\n", packageName, pkg, out)
 		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
