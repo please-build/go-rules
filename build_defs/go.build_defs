@@ -1546,6 +1546,8 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
               patch:list|str=[], build_tags:list=CONFIG.GO.BUILD_TAGS):
     """Defines a dependency on a third-party Go module.
 
+    Deprecated in favour of go_repo.
+
     Note that unlike a normal `go get` call, this does *not* install transitive dependencies.
     You will need to add those as separate rules; `go list -f '{{.Deps}}' <package>` can be
     useful to discover what they should be.
@@ -1658,8 +1660,12 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
         deps = [a_rule],
         visibility = visibility,
         test_only = test_only,
-        cmd = _generate_pkg_import_cfg_cmd(name, '"$OUT"', '"$PKG_DIR"', True),
-        outs = [f'{name}.importconfig'],
+        # We don't split the export data out of these, so both configs refer to the same archives.
+        cmd = _generate_pkg_import_cfg_cmd(name, '"$OUTS_IMPORT"', '"$PKG_DIR"', True) + ' && cp "$OUTS_IMPORT" "$OUTS_EXPORT"',
+        outs = {
+            "import": [f'{name}.importconfig'],
+            "export": [f'{name}.exportconfig'],
+        },
     )
 
     provides = {
@@ -1673,7 +1679,7 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
         pkg_info = _go_pkg_info(
             name = name,
             srcs = [download],
-            importconfig = import_config,
+            importconfig = import_config + "|import",
             module = module,
             test_only = test_only,
             install = installpkg,
@@ -1816,7 +1822,7 @@ def _go_library_cmds(name, import_path:str="", complete=True, all_srcs=False, co
 
     gen_import_cfg = _set_go_env()
     if not CONFIG.GO.STDLIB:
-        gen_import_cfg += ' && ' + _generate_pkg_import_cfg_cmd(name, "goroot.importconfig", '"$GOROOT"')
+        gen_import_cfg += ' && ' + _generate_pkg_import_cfg_cmd(name, "goroot.exportconfig", '"$GOROOT"')
     gen_import_cfg += ' && find . -name "*.exportconfig" | xargs -I{} cat {} | sort -u >> importconfig'
     prefix = ('export SRCS_GO="$PKG_DIR/*.go"; ' + gen_import_cfg) if all_srcs else gen_import_cfg
 
