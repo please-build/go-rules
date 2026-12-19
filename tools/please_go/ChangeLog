@@ -1,3 +1,8 @@
+Version 1.28.0
+--------------
+    * Adds a new `extract_import_info` command which takes type information from a tree of
+      Go object files (like the stdlib) and writes a new set with only the type information.
+
 Version 1.27.0
 --------------
     * Only execute example tests if they specify expected output (#391)
