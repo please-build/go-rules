@@ -240,7 +240,6 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
         srcs = [full],
         provides = {
             "go_export": [export],
-            "go": [full],  # TODO(peterebden): required?
         },
         visibility = visibility,
     )
@@ -444,7 +443,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             srcs = {
                 'asm': asm_srcs,
                 'hdrs': [hdrs_rule],
-                'goasm': [lib_rule + '|h'],
+                'goasm': [lib_rule + '_compile|h'],
             },
             outs = [name + "#" + (splitext(basename(a)))[0] + ".o" for a in asm_srcs],
             building_description = 'Assembling...',
@@ -472,20 +471,24 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             deps = [transitive_headers],
             licences = licences,
         )
-        provides = {'go': ':' + name, 'go_src': lib_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
+        export_rule = _export_data(
+            name = name,
+            lib = lib_rule,
+            out = xout,
+            exported_deps = exported_deps,
+            visibility = visibility,
+            test_only = test_only,
+        )
+        provides = {'go_export': export_rule, 'go_src': lib_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
         return build_rule(
             name = name,
             srcs = {
-                'lib': [lib_rule + '|o'],
-                'export': [lib_rule + '|x'],
+                'lib': [lib_rule],
                 'asm': [asm_rule],
             },
-            outs = {
-                'o': [out],
-                'x': [xout],
-            },
+            outs = [out],
             tools=[CONFIG.GO.GO_TOOL],
-            cmd = 'cp $SRCS_LIB "$OUTS_O" && chmod +w "$OUTS_O" && "$TOOL" tool pack r "$OUTS_O" $SRCS_ASM && cp $SRCS_EXPORT "$OUTS_X"',
+            cmd = 'cp $SRCS_LIB "$OUT" && chmod +w "$OUT" && "$TOOL" tool pack r "$OUT" $SRCS_ASM',
             visibility = visibility,
             building_description = 'Packing...',
             requires = ['go'],
@@ -504,31 +507,11 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         srcs=srcs,
         exported_deps=deps,
         visibility=visibility,
-        requires=['go_export'],  # Our deps get compiled against, not linked
+        requires=['go_export', 'go'],
         labels = labels + src_labels,
         test_only=test_only,
     )
-    # These will break out the type exports and full outputs separately.
-    export_rule = filegroup(
-        name = name,
-        tag = "export",
-        srcs = [f":{name}|x"],
-        exported_deps = exported_deps,
-        visibility = visibility,
-        test_only = test_only,
-    )
-    obj_rule = filegroup(
-        name = name,
-        tag = "obj",
-        srcs = [f":{name}|o"],
-        deps = deps,
-        exported_deps = exported_deps,
-        visibility = visibility,
-        test_only = test_only,
-    )
     provides = {
-        'go': obj_rule,
-        'go_export': export_rule,
         'go_src': src_rule,
         'modinfo': modinfo,
         'hdrs': hdrs_rule,
@@ -578,8 +561,9 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         pgo_file=pgo_file,
         large_package=_is_large_package,
     )
-    return build_rule(
+    compile_rule = build_rule(
         name = name,
+        tag = 'compile',
         srcs = srcs,
         deps = deps + [hdrs_rule],
         internal_deps = [src_rule],
@@ -587,15 +571,47 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         cmd = cmds,
         visibility = visibility,
         building_description = "Compiling...",
-        requires = ['go_export'],
-        provides = provides,
-        labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
+        requires = ['go_export', 'go'],
         test_only = test_only,
         tools = tools,
         needs_transitive_deps = _needs_transitive_deps,
-        exported_deps = exported_deps,
         src_list_files = _is_large_package,
         licences = licences,
+    )
+    # These will break out the type exports and full outputs separately.
+    export_rule = filegroup(
+        name = name,
+        tag = "export",
+        srcs = [compile_rule + "|x"],
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
+    )
+    provides['go_export'] = export_rule
+    return filegroup(
+        name = name,
+        srcs = [compile_rule + "|o"],
+        provides = provides,
+        deps = deps,
+        exported_deps = exported_deps,
+        labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
+        visibility = visibility,
+        test_only = test_only,
+    )
+
+def _export_data(name:str, lib:str, out:str, exported_deps:list, visibility:list, test_only:bool):
+    """Exposes the export data of an internal go_library under the name of the target that wraps it.
+
+    Anything the wrapper adds (assembled or C objects) is only relevant to the linker, so this is unchanged."""
+    return build_rule(
+        name = name,
+        tag = "export",
+        srcs = [lib + "_export"],
+        outs = [out],
+        cmd = 'cp $SRCS "$OUT"',
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
     )
 
 def _generate_pkg_import_cfg_cmd(name, out, pkg_location, handle_basename_eq_dirname=False):
@@ -735,7 +751,7 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
     out = out or name
     return build_rule(
         name=name,
-        srcs=[lib + "|o"],
+        srcs=[lib],
         deps=deps + [modinfo],
         data=data,
         debug_data=debug_data,
@@ -755,7 +771,6 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
         requires=['go'],
         provides={
             'go': lib,
-            'go_export': lib,
         },
         pre_build=_collect_linker_flags(static, definitions, strip=strip),
         stamp = stamp,
@@ -766,21 +781,26 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
                    linker_flags:list=[], deps=None, exported_deps=None, provides=None, package=None, labels:list=[]):
     """Defines a rule to merge a cgo object into a Go library."""
     c_objs = '$SRCS_O' if o_rule else '$PKG_DIR/*#c.a'
-    cmd = f'cp $SRCS_A "$OUTS_O" && chmod +w "$OUTS_O" && "$TOOLS_AR" x {c_objs} && "$TOOLS_GO" tool pack r "$OUTS_O" *.o && cp $SRCS_X "$OUTS_X"'
+    cmd = f'cp $SRCS_A "$OUT" && chmod +w "$OUT" && "$TOOLS_AR" x {c_objs} && "$TOOLS_GO" tool pack r "$OUT" *.o'
     out = package or name
+    provides = provides or {}
+    provides['go_export'] = _export_data(
+        name = f'_{name}#{tag}' if tag else name,
+        lib = a_rule,
+        out = out + '.x',
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
+    )
 
     return build_rule(
         name = name,
         tag = tag,
         srcs = {
-            'a': [a_rule + "|o"],
-            'x': [a_rule + "|x"],
+            'a': [a_rule],
             'o': [o_rule] if o_rule else [],
         },
-        outs = {
-            'o': [out + '.a'],
-            'x': [out + '.x'],
-        },
+        outs = [out + '.a'],
         cmd = cmd,
         tools = {
             'go': [CONFIG.GO.GO_TOOL],
@@ -965,7 +985,7 @@ def go_test(name:str, srcs:list, resources:list=None, data:list|dict=None, deps:
 
     return build_rule(
         name = name,
-        srcs = [lib_rule + "|o"],
+        srcs = [lib_rule],
         data = data,
         debug_data = debug_data,
         deps = deps + [modinfo],
@@ -1117,7 +1137,7 @@ def go_benchmark(name:str, srcs:list, resources:list=None, data:list|dict=None, 
 
     return build_rule(
         name=name,
-        srcs=[lib_rule + "|o"],
+        srcs=[lib_rule],
         data=data,
         deps=deps + [modinfo],
         outs=[name],
