@@ -198,9 +198,11 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
         '$TOOLS_PLZGO m -m "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
     ]
     cmd = " && ".join(cmds)
-    return genrule(
+    # We now have one rule that produces the full compiled form of the stdlib. From that we can derive a slimmer exported version.
+    full = build_rule(
         name = name,
-        srcs = {"srcs": [srcs]},
+        tag = "compile",
+        srcs = [srcs],
         outs = {
             "pkg": [name + "/pkg"],
             "ic": [f"{name}/{name}.importconfig"],
@@ -218,6 +220,28 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
         },
         labels = ["go_pkg_info", "go_stdlib", "go"] + labels,
         output_is_complete = True,
+        visibility = visibility,
+    )
+    export = build_rule(
+        name = name,
+        tag = "export",
+        srcs = [full + "|pkg"],
+        outs = {
+            "exp": [name + "/pkg_export"],
+            "ec": [f"{name}/{name}.exportconfig"],
+        },
+        tools = [CONFIG.GO.PLEASE_GO_TOOL],
+        cmd = "$TOOL e -i $SRCS -o $OUTS_EXP -e $OUTS_EC",
+        output_is_complete = True,
+        visibility = visibility,
+    )
+    return filegroup(
+        name = name,
+        srcs = [full],
+        provides = {
+            "go_export": [export],
+            "go": [full],  # TODO(peterebden): required?
+        },
         visibility = visibility,
     )
 
@@ -534,7 +558,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         cmd = cmds,
         visibility = visibility,
         building_description = "Compiling...",
-        requires = ['go'],
+        requires = ['go', 'go_export'],
         provides = provides,
         labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
         test_only = test_only,

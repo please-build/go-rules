@@ -10,6 +10,7 @@ import (
 	"github.com/peterebden/go-cli-init/v5/flags"
 	"github.com/please-build/go-rules/tools/please_go/cover"
 	"github.com/please-build/go-rules/tools/please_go/embed"
+	"github.com/please-build/go-rules/tools/please_go/extract"
 	"github.com/please-build/go-rules/tools/please_go/filter"
 	"github.com/please-build/go-rules/tools/please_go/generate"
 	"github.com/please-build/go-rules/tools/please_go/install"
@@ -121,6 +122,12 @@ var opts = struct {
 		Validate   bool   `long:"validate" description:"Check validity of the given module import path and version number"`
 		Out        string `short:"o" long:"out" env:"OUT" required:"true" description:"File to write the output to"`
 	} `command:"generate_module_version" description:"Generates a module version file for a third-party Go module"`
+	ExtractExportInfo struct {
+		Input        string `short:"i" long:"input" required:"true" description:"The input file tree"`
+		Output       string `short:"o" long:"output" required:"true" description:"The output file tree"`
+		ExportConfig string `short:"e" long:"export_config" required:"true" description:"The output export config file"`
+		Package      string `short:"p" long:"package" env:"PKG" required:"true" description:"The package we're in"`
+	} `command:"extract_export_info" alias:"e" description:"Extract export info from a tree of Go object files"`
 }{
 	Usage: `
 please-go is used by the go build rules to compile and test go modules and packages.
@@ -225,6 +232,13 @@ var subCommands = map[string]func() int{
 		mv := opts.GenerateModuleVersion
 		if err := modinfo.WriteModuleVersion(mv.ModulePath, mv.Version, mv.Validate, mv.Out); err != nil {
 			log.Fatalf("failed to generate module version file: %v", err)
+		}
+		return 0
+	},
+	"extract_export_info": func() int {
+		eei := opts.ExtractExportInfo
+		if err := extract.ExportInfo(eei.Input, eei.Output, eei.ExportConfig, eei.Package); err != nil {
+			log.Fatalf("failed to extract export information: %v", err)
 		}
 		return 0
 	},

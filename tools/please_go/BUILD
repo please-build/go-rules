@@ -11,6 +11,7 @@ go_binary(
         "///third_party/go/github.com_peterebden_go-cli-init_v5//flags",
         "//tools/please_go/cover",
         "//tools/please_go/embed",
+        "//tools/please_go/extract",
         "//tools/please_go/filter",
         "//tools/please_go/generate",
         "//tools/please_go/install",
@@ -35,6 +36,7 @@ genrule(
     deps = [
         "//tools/please_go/cover:srcs",
         "//tools/please_go/embed:srcs",
+        "//tools/please_go/extract:srcs",
         "//tools/please_go/filter:srcs",
         "//tools/please_go/generate:srcs",
         "//tools/please_go/generate/gomoddeps:srcs",
