@@ -155,7 +155,10 @@ def cgo_library(
         name=name,
         tag='import_config',
         cmd = _write_import_config_cmd(output, import_path),
-        outs = [f'{output}.importconfig'],
+        outs = {
+            "import": [f'{output}.importconfig'],
+            "export": [f'{output}.exportconfig'],
+        },
         visibility=visibility,
         test_only=test_only,
         labels = labels,

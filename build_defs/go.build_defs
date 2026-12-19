@@ -708,7 +708,7 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
     out = out or name
     return build_rule(
         name=name,
-        srcs=[lib],
+        srcs=[lib + "|o"],
         deps=deps + [modinfo],
         data=data,
         debug_data=debug_data,
@@ -746,7 +746,7 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
         name = name,
         tag = tag,
         srcs = {
-            'a': [a_rule],
+            'a': [a_rule + "|o"],
             'o': [o_rule] if o_rule else [],
         },
         outs = [(package or name) + '.a'],
@@ -934,7 +934,7 @@ def go_test(name:str, srcs:list, resources:list=None, data:list|dict=None, deps:
 
     return build_rule(
         name = name,
-        srcs = [lib_rule],
+        srcs = [lib_rule + "|o"],
         data = data,
         debug_data = debug_data,
         deps = deps + [modinfo],
@@ -1086,7 +1086,7 @@ def go_benchmark(name:str, srcs:list, resources:list=None, data:list|dict=None, 
 
     return build_rule(
         name=name,
-        srcs=[lib_rule],
+        srcs=[lib_rule + "|o"],
         data=data,
         deps=deps + [modinfo],
         outs=[name],
