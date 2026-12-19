@@ -20,6 +20,7 @@ import (
 	"github.com/please-build/go-rules/tools/please_go/packageinfo"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/term"
+	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -166,7 +167,11 @@ func packagesToResponse(rootpath string, pkgs []*packages.Package, dirs map[stri
 			pkg.GoFiles[i] = findFile(rootpath, file)
 		}
 		pkg.CompiledGoFiles = pkg.GoFiles
+		// N.B. This must happen after we've identified the roots above, since that uses ExportFile.
 		pkg.ExportFile = filepath.Join(rootpath, pkg.ExportFile)
+		if !hasReadableExportData(pkg.ExportFile) {
+			pkg.ExportFile = ""
+		}
 		for i, file := range pkg.EmbedFiles {
 			pkg.EmbedFiles[i] = findFile(rootpath, file)
 		}
@@ -183,7 +188,9 @@ func packagesToResponse(rootpath string, pkgs []*packages.Package, dirs map[stri
 		if err != nil {
 			return nil, err
 		}
-		pkgs = append(pkgs, stdlib...)
+		// These go first so they take priority over any from go_stdlib. That doesn't output its
+		// sources, so its packages may not be loadable if we've had to discard their export data.
+		pkgs = append(stdlib, pkgs...)
 	}
 	// The same package can be reported by several pkg_info files (every target's file includes its
 	// transitive deps) and by the stdlib listing above. go/packages rejects duplicate IDs, so keep
@@ -204,6 +211,26 @@ func packagesToResponse(rootpath string, pkgs []*packages.Package, dirs map[stri
 		Packages: pkgs,
 		Roots:    roots,
 	}, nil
+}
+
+// hasReadableExportData returns true if the given file contains export data that go/packages can read.
+// From Go 1.28 the export data in compiler-produced archives is in a format private to the compiler.
+// If we reported those files then go/packages would fail to load them (often without any error on the
+// root packages); when there's no export file it falls back to type-checking from source.
+func hasReadableExportData(filename string) bool {
+	f, err := os.Open(filename)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r, err := gcexportdata.NewReader(f)
+	if err != nil {
+		return false
+	}
+	// The first byte identifies the format; 'u' is the unified format used up to Go 1.27.
+	var format [1]byte
+	_, err = io.ReadFull(r, format[:])
+	return err == nil && format[0] == 'u'
 }
 
 func plz(args ...string) *exec.Cmd {
