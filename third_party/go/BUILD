@@ -5,7 +5,7 @@ subinclude(
 go_toolchain(
     name = "toolchain",
     install_std = False,
-    version = "1.27.1",
+    version = "1.28rc1",
 )
 
 go_stdlib(

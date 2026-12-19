@@ -1,6 +1,6 @@
 module github.com/please-build/go-rules
 
-go 1.26.0
+go 1.28rc1
 
 ignore (
 	plz-out
