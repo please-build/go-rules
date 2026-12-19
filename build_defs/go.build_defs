@@ -196,9 +196,10 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
         f'$TOOLS_GO install{flags} -trimpath -pkgdir "$TMP_DIR/{pkg_dir}" std',
         f'find "{pkg_dir}" -name "*.a" | sed -e "s=^{pkg_dir}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/{pkg_dir}"/{{}}.a" | sort -u > $OUTS_IC',
         '$TOOLS_PLZGO m -m "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
+        # Derive a much slimmer version with only the export data, which is all that's needed to compile against it.
+        '$TOOLS_PLZGO e -i "$OUTS_PKG" -o "$OUTS_EXP" -e "$OUTS_EC"',
     ]
     cmd = " && ".join(cmds)
-    # We now have one rule that produces the full compiled form of the stdlib. From that we can derive a slimmer exported version.
     full = build_rule(
         name = name,
         tag = "compile",
@@ -207,6 +208,8 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
             "pkg": [name + "/pkg"],
             "ic": [f"{name}/{name}.importconfig"],
             "pkg_info": [name + "/pkg_info.json"],
+            "exp": [name + "/pkg_export"],
+            "ec": [f"{name}/{name}.exportconfig"],
         },
         cmd = f"export CGO_ENABLED=1 && {cmd}" if CONFIG.GO.CGO_ENABLED else cmd,
         tools = {
@@ -218,29 +221,27 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
             "GOARCH": CONFIG.ARCH,
             "GODEBUG": "installgoroot=all",
         },
-        labels = ["go_pkg_info", "go_stdlib", "go"] + labels,
+        labels = ["go_pkg_info", "go_stdlib", "go"],
         output_is_complete = True,
         visibility = visibility,
     )
-    export = build_rule(
+    export = filegroup(
         name = name,
         tag = "export",
-        srcs = [full + "|pkg"],
-        outs = {
-            "exp": [name + "/pkg_export"],
-            "ec": [f"{name}/{name}.exportconfig"],
-        },
-        tools = [CONFIG.GO.PLEASE_GO_TOOL],
-        cmd = "$TOOL e -i $SRCS -o $OUTS_EXP -e $OUTS_EC",
-        output_is_complete = True,
+        srcs = [full + "|exp", full + "|ec"],
         visibility = visibility,
     )
     return filegroup(
         name = name,
-        srcs = [full],
+        srcs = [
+            full + "|pkg",
+            full + "|ic",
+            full + "|pkg_info"
+        ],
         provides = {
             "go_export": [export],
         },
+        labels = labels,
         visibility = visibility,
     )
 
@@ -343,7 +344,8 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     if CONFIG.GO.STDLIB:
         deps += _stdlib()
 
-    if _generate_import_config:
+    # Normally the compile rule writes these, but with asm the final outputs come from a later step.
+    if _generate_import_config and asm_srcs:
         import_cfg = build_rule(
             name=name,
             tag='import_config',
@@ -546,6 +548,9 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     }
     if _abi:
         outs['h'] = [name + '.h']
+    if _generate_import_config:
+        outs['import'] = [f'{package}.importconfig']
+        outs['export'] = [f'{package}.exportconfig']
     if pgo_file:
         srcs['pgo'] = [pgo_file]
 
@@ -561,6 +566,9 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         pgo_file=pgo_file,
         large_package=_is_large_package,
     )
+    if _generate_import_config:
+        write_config_cmd = _write_import_config_cmd(package, import_path)
+        cmds = {k: f'{cmd} && {write_config_cmd}' for k, cmd in cmds.items()}
     compile_rule = build_rule(
         name = name,
         tag = 'compile',
@@ -582,12 +590,20 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     export_rule = filegroup(
         name = name,
         tag = "export",
-        srcs = [compile_rule + "|x"],
-        exported_deps = exported_deps,
+        srcs = [compile_rule + "|x"] + ([compile_rule + "|export"] if _generate_import_config else []),
         visibility = visibility,
         test_only = test_only,
     )
     provides['go_export'] = export_rule
+    if _generate_import_config:
+        # This is separate so that the only output of the main target is still the .a file.
+        exported_deps = [filegroup(
+            name = name,
+            tag = "import_config",
+            srcs = [compile_rule + "|import"],
+            visibility = visibility,
+            test_only = test_only,
+        )]
     return filegroup(
         name = name,
         srcs = [compile_rule + "|o"],
