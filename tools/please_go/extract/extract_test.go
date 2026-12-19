@@ -68,9 +68,9 @@ func TestExportInfoErrors(t *testing.T) {
 	}
 }
 
-// TestRealArchive tests against an archive written by the actual compiler (it's the library under test).
+// TestRealArchive tests against an archive written by the actual compiler (see the BUILD file).
 func TestRealArchive(t *testing.T) {
-	const archive = "tools/please_go/extract/extract.a"
+	const archive = "tools/please_go/extract/test_archive.a"
 	if os.Getenv("DATA") == "" {
 		t.Skip("Compiled archive is only available when running under Please")
 	}
@@ -79,7 +79,7 @@ func TestRealArchive(t *testing.T) {
 
 	tmp := t.TempDir()
 	input := filepath.Join(tmp, "pkg")
-	dest := filepath.Join(input, "linux_amd64/extract.a")
+	dest := filepath.Join(input, "linux_amd64/example.a")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0755))
 	b, err := os.ReadFile(archive)
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestRealArchive(t *testing.T) {
 
 	output := filepath.Join(tmp, "pkg_export")
 	require.NoError(t, extract.ExportInfo(input, output, filepath.Join(tmp, "exportconfig"), "third_party/go"))
-	out := readArchive(t, filepath.Join(output, "linux_amd64/extract.x"))
+	out := readArchive(t, filepath.Join(output, "linux_amd64/example.x"))
 	assert.Equal(t, in[:1], out)
 	assert.True(t, strings.HasPrefix(out[0].Contents, "go object "), "should have kept the object header")
 }
