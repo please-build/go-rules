@@ -349,11 +349,13 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             name=name,
             tag='import_config',
             cmd = _write_import_config_cmd(package, import_path),
-            outs = [f'{package}.importconfig'],
+            outs = {
+                "import": [f'{package}.importconfig'],
+                "export": [f'{package}.exportconfig'],
+            },
             visibility=visibility,
             test_only=test_only,
             labels=labels,
-            licences = licences,
         )
         exported_deps = [import_cfg]
     else:
@@ -614,7 +616,7 @@ def _trim_import_path(pkg):
 
 def _write_import_config_cmd(package, import_path):
     import_path = _get_import_path(package, import_path)
-    return f"echo packagefile {import_path}=$PKG_DIR/{package}.a >> $OUT"
+    return f"echo packagefile {import_path}=$PKG_DIR/{package}.a >> $OUTS_IMPORT && echo packagefile {import_path}=$PKG_DIR/{package}.x >> $OUTS_EXPORT"
 
 def _get_import_path(package="", import_path=""):
     if import_path:
@@ -841,7 +843,10 @@ def go_test(name:str, srcs:list, resources:list=None, data:list|dict=None, deps:
     import_config = build_rule(
         name=f'_{name}#lib_import_config',
         cmd = _write_import_config_cmd(archive_name, test_package),
-        outs = [f'{test_package}.importconfig'],
+        outs = {
+            "import": [f'{test_package}.importconfig'],
+            "export": [f'{test_package}.exportconfig'],
+        },
         visibility = visibility,
         test_only = True,
         labels = labels,
@@ -1018,7 +1023,10 @@ def go_benchmark(name:str, srcs:list, resources:list=None, data:list|dict=None, 
     import_config = build_rule(
         name=f'_{name}#lib_import_config',
         cmd = _write_import_config_cmd(test_package, test_package),
-        outs = [f'{test_package}.importconfig'],
+        outs = {
+            "import": [f'{test_package}.importconfig'],
+            "export": [f'{test_package}.exportconfig'],
+        },
         visibility=visibility,
         test_only=True,
         labels=labels,
@@ -1802,7 +1810,7 @@ def _go_library_cmds(name, import_path:str="", complete=True, all_srcs=False, co
     gen_import_cfg = _set_go_env()
     if not CONFIG.GO.STDLIB:
         gen_import_cfg += ' && ' + _generate_pkg_import_cfg_cmd(name, "goroot.importconfig", '"$GOROOT"')
-    gen_import_cfg += ' && ' + _aggregate_import_cfg_cmd()
+    gen_import_cfg += ' && find . -name "*.exportconfig" | xargs -I{} cat {} | sort -u >> importconfig'
     prefix = ('export SRCS_GO="$PKG_DIR/*.go"; ' + gen_import_cfg) if all_srcs else gen_import_cfg
 
     cmds = {
