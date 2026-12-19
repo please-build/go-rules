@@ -504,11 +504,35 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         srcs=srcs,
         exported_deps=deps,
         visibility=visibility,
-        requires=['go'],
+        requires=['go_export'],  # Our deps get compiled against, not linked
         labels = labels + src_labels,
         test_only=test_only,
     )
-    provides = {'go': ':' + name, 'go_src': src_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
+    # These will break out the type exports and full outputs separately.
+    export_rule = filegroup(
+        name = name,
+        tag = "export",
+        srcs = [f":{name}|x"],
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
+    )
+    obj_rule = filegroup(
+        name = name,
+        tag = "obj",
+        srcs = [f":{name}|o"],
+        deps = deps,
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
+    )
+    provides = {
+        'go': obj_rule,
+        'go_export': export_rule,
+        'go_src': src_rule,
+        'modinfo': modinfo,
+        'hdrs': hdrs_rule,
+    }
 
     # Package info rule for the Go packages driver
     if _generate_pkg_info:
@@ -554,7 +578,6 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         pgo_file=pgo_file,
         large_package=_is_large_package,
     )
-
     return build_rule(
         name = name,
         srcs = srcs,
@@ -564,7 +587,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         cmd = cmds,
         visibility = visibility,
         building_description = "Compiling...",
-        requires = ['go', 'go_export'],
+        requires = ['go_export'],
         provides = provides,
         labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
         test_only = test_only,
@@ -732,6 +755,7 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
         requires=['go'],
         provides={
             'go': lib,
+            'go_export': lib,
         },
         pre_build=_collect_linker_flags(static, definitions, strip=strip),
         stamp = stamp,
