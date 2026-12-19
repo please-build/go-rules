@@ -182,30 +182,19 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
     )
 
     flags = ''
-    suffix = ''
     if tags:
         flags = ' -tags ' + ','.join(tags)
     if CONFIG.GO.BUILDMODE:
-        if CONFIG.GO.BUILDMODE in ['plugin', 'shared', 'c-shared']:
-            # We don't actually build the stdlib with -buildmode plugin, we just need -buildmode shared,
-            # but it adds an extra _dynlink on the end automatically.
-            flags += f' -buildmode shared -installsuffix {CONFIG.GO.BUILDMODE}'
-            suffix = f'_{CONFIG.GO.BUILDMODE}_dynlink'
-        else:
-            flags += f' -buildmode {CONFIG.GO.BUILDMODE} -installsuffix {CONFIG.GO.BUILDMODE}'
-            suffix = f'_{CONFIG.GO.BUILDMODE}'
+        # We don't actually build the stdlib with -buildmode plugin, we just need -buildmode shared.
+        buildmode = 'shared' if CONFIG.GO.BUILDMODE in ['plugin', 'shared', 'c-shared'] else CONFIG.GO.BUILDMODE
+        flags += f' -buildmode {buildmode}'
     if CONFIG.GO.RACE:
-        suffix += '_race'
         flags += ' -race'
-    # We have to take some care to compile this in our working directory and not try to install
-    # it to the existing GOROOT, which might not be writable.
+    # Use -pkgdir to install into our working directory rather than GOROOT, which might not be writable.
+    pkg_dir = f'$OUTS_PKG/{CONFIG.OS}_{CONFIG.ARCH}'
     cmds = [
-        'GOROOT="`$TOOLS_GO env GOROOT`"',
-        'cp -r "$GOROOT/src" "$GOROOT/pkg" .',
-        f"GOROOT=$TMP_DIR $TOOLS_GO install{flags} --trimpath std",
-        "rm -rf pkg/tool pkg/include",
-        "mv pkg $OUTS_PKG",
-        f'find "$OUTS_PKG" -name "*.a" | sed -e "s=^$OUTS_PKG/{CONFIG.OS}_{CONFIG.ARCH}{suffix}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/$OUTS_PKG"/{CONFIG.OS}_{CONFIG.ARCH}{suffix}/{{}}.a" | sort -u > $OUTS_IC',
+        f'$TOOLS_GO install{flags} -trimpath -pkgdir "$TMP_DIR/{pkg_dir}" std',
+        f'find "{pkg_dir}" -name "*.a" | sed -e "s=^{pkg_dir}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/{pkg_dir}"/{{}}.a" | sort -u > $OUTS_IC',
         '$TOOLS_PLZGO m -m "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
     ]
     cmd = " && ".join(cmds)
