@@ -14,7 +14,21 @@ plugin_repo(
     revision = "v0.1.2",
 )
 
-plugin_repo(
+# Used for go_repo which wants a Go plugin defined at the top level. When this is imported as a plugin that's fine;
+# in this repo itself though we need to act as the plugin.
+build_rule(
     name = "go",
-    revision = "master",
+    srcs = [
+        "//:config",
+        "//build_defs:all_files",
+    ],
+    outs = ["go"],
+    cmd = 'mkdir "$OUT" && cp -r .plzconfig build_defs "$OUT"',
+    _subrepo = True,
+)
+
+subrepo(
+    name = "go",
+    dep = ":go",
+    plugin = True,
 )
