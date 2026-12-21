@@ -25,6 +25,8 @@ func TestExportInfo(t *testing.T) {
 	// One even-length and one odd-length entry, since ar pads the latter.
 	writeArchive(t, "std/pkg/linux_amd64/fmt.a", entry{"__.PKGDEF", "fmt!"}, entry{"_go_.o", "object"})
 	writeArchive(t, "std/pkg/linux_amd64/net/http.a", entry{"__.PKGDEF", "http!"}, entry{"_go_.o", "object"}, entry{"asm.o", "more"})
+	// Export data doesn't have to be the first entry. The odd-length entry before it checks that padding is skipped.
+	writeArchive(t, "std/pkg/linux_amd64/os.a", entry{"_go_.o", "object!"}, entry{"__.PKGDEF", "os!"})
 	// This isn't an archive so should be ignored (e.g. we get one of these with -buildmode=shared)
 	require.NoError(t, os.WriteFile("std/pkg/linux_amd64/libstd.so", []byte("not an archive"), 0644))
 
@@ -32,16 +34,19 @@ func TestExportInfo(t *testing.T) {
 
 	assert.Equal(t, []entry{{"__.PKGDEF", "fmt!"}}, readArchive(t, "std/pkg_export/linux_amd64/fmt.x"))
 	assert.Equal(t, []entry{{"__.PKGDEF", "http!"}}, readArchive(t, "std/pkg_export/linux_amd64/net/http.x"))
+	assert.Equal(t, []entry{{"__.PKGDEF", "os!"}}, readArchive(t, "std/pkg_export/linux_amd64/os.x"))
 	assert.NoFileExists(t, "std/pkg_export/linux_amd64/libstd.so")
 
 	config, err := os.ReadFile("std/std.exportconfig")
 	require.NoError(t, err)
 	assert.Equal(t, `packagefile fmt=third_party/go/std/pkg_export/linux_amd64/fmt.x
 packagefile net/http=third_party/go/std/pkg_export/linux_amd64/net/http.x
+packagefile os=third_party/go/std/pkg_export/linux_amd64/os.x
 `, string(config))
 }
 
 func TestExportInfoUncleanInput(t *testing.T) {
+	// This tests a couple of cases where the inputs are not clean filepaths (i.e. not as filepath.Clean would output).
 	t.Chdir(t.TempDir())
 	writeArchive(t, "pkg/linux_amd64/net/http.a", entry{"__.PKGDEF", "http"})
 	for _, input := range []string{"./pkg", "pkg/"} {
@@ -52,20 +57,12 @@ func TestExportInfoUncleanInput(t *testing.T) {
 	}
 }
 
-func TestExportInfoErrors(t *testing.T) {
-	for name, entries := range map[string][]entry{
-		"NoExportData":    {{"_go_.o", "object"}},
-		"ExportDataLater": {{"_go_.o", "object"}, {"__.PKGDEF", "export"}},
-		"EmptyExportData": {{"__.PKGDEF", ""}, {"_go_.o", "object"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			writeArchive(t, "pkg/linux_amd64/bad.a", entries...)
-			err := extract.ExportInfo("pkg", "out", "exportconfig", "third_party/go")
-			assert.ErrorContains(t, err, "unexpected first entry")
-			assert.NoFileExists(t, "exportconfig")
-		})
-	}
+func TestExportInfoNoExportData(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeArchive(t, "pkg/linux_amd64/bad.a", entry{"_go_.o", "object"})
+	err := extract.ExportInfo("pkg", "out", "exportconfig", "third_party/go")
+	assert.ErrorContains(t, err, "no __.PKGDEF entry")
+	assert.NoFileExists(t, "exportconfig")
 }
 
 // TestRealArchive tests against an archive written by the actual compiler (see the BUILD file).

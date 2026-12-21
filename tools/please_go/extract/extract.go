@@ -12,7 +12,7 @@ import (
 )
 
 // ExportInfo reads export info from a tree of Go object files and writes them to a corresponding tree.
-// This is basically taking the __PKGDEF out of it and writing it into a new entry.
+// This is basically taking the __.PKGDEF out of it and writing it into a new entry.
 func ExportInfo(input, output, exportConfigOut, pkg string) error {
 	var exportConfig strings.Builder
 	if err := filepath.WalkDir(input, func(path string, entry fs.DirEntry, err error) error {
@@ -47,23 +47,28 @@ func extractExportInfo(from, to string) error {
 	}
 	defer f.Close()
 	r := ar.NewReader(f)
-	hdr, err := r.Next()
-	if err != nil {
-		return err
-	} else if hdr.Name != "__.PKGDEF" || hdr.Size == 0 {
-		return fmt.Errorf("unexpected first entry %q (%d bytes)", hdr.Name, hdr.Size)
+	for {
+		hdr, err := r.Next()
+		if err != nil {
+			if err == io.EOF {
+				return fmt.Errorf("no __.PKGDEF entry in %s", from)
+			}
+			return err
+		}
+		if hdr.Name == "__.PKGDEF" {
+			f2, err := os.Create(to)
+			if err != nil {
+				return err
+			}
+			defer f2.Close()
+			w := ar.NewWriter(f2)
+			if err := w.WriteGlobalHeader(); err != nil {
+				return err
+			} else if err := w.WriteHeader(hdr); err != nil {
+				return err
+			}
+			_, err = io.Copy(w, r)
+			return err
+		}
 	}
-	f2, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	defer f2.Close()
-	w := ar.NewWriter(f2)
-	if err := w.WriteGlobalHeader(); err != nil {
-		return err
-	} else if err := w.WriteHeader(hdr); err != nil {
-		return err
-	}
-	_, err = io.Copy(w, r)
-	return err
 }

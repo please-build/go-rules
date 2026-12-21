@@ -195,9 +195,9 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
     cmds = [
         f'$TOOLS_GO install{flags} -trimpath -pkgdir "$TMP_DIR/{pkg_dir}" std',
         f'find "{pkg_dir}" -name "*.a" | sed -e "s=^{pkg_dir}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/{pkg_dir}"/{{}}.a" | sort -u > $OUTS_IC',
-        '$TOOLS_PLZGO m -m "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
+        '$TOOLS_PLZGO module_info --module_path "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
         # Derive a much slimmer version with only the export data, which is all that's needed to compile against it.
-        '$TOOLS_PLZGO e -i "$OUTS_PKG" -o "$OUTS_EXP" -e "$OUTS_EC"',
+        '$TOOLS_PLZGO extract_export_info --input "$OUTS_PKG" --output "$OUTS_EXP" --export_config "$OUTS_EC"',
     ]
     cmd = " && ".join(cmds)
     full = build_rule(
