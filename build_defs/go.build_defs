@@ -498,7 +498,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             provides = provides,
             test_only = test_only,
             exported_deps = exported_deps,
-            deps = deps,
+            deps = deps + [export_rule],
             licences = licences,
         )
 
@@ -608,7 +608,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         name = name,
         srcs = [compile_rule + "|o"],
         provides = provides,
-        deps = deps + [hdrs_rule],
+        deps = deps + [hdrs_rule, export_rule],
         output_is_complete = False,
         exported_deps = exported_deps,
         labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
@@ -795,7 +795,7 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
     )
 
 def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, tag='',
-                   linker_flags:list=[], deps=None, exported_deps=None, provides=None, package=None, labels:list=[]):
+                   linker_flags:list=[], deps=[], exported_deps=None, provides=None, package=None, labels:list=[]):
     """Defines a rule to merge a cgo object into a Go library."""
     c_objs = '$SRCS_O' if o_rule else '$PKG_DIR/*#c.a'
     cmd = f'cp $SRCS_A "$OUT" && chmod +w "$OUT" && "$TOOLS_AR" x {c_objs} && "$TOOLS_GO" tool pack r "$OUT" *.o'
@@ -828,7 +828,7 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
         labels = ['cc:ld:' + flag for flag in linker_flags] + labels,
         requires = ['go', 'cgo'],
         provides = provides,
-        deps = deps,
+        deps = deps + [provides['go_export']],
         exported_deps = exported_deps,
     )
 
