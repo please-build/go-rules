@@ -1,11 +1,9 @@
-subinclude(
-    "//build_defs:go",
-)
+subinclude("//build_defs:go")
 
 go_toolchain(
     name = "toolchain",
     install_std = False,
-    version = "1.27.1",
+    version = "1.27.5",
 )
 
 go_stdlib(
@@ -19,7 +17,7 @@ go_stdlib(
 go_repo(
     licences = ["MIT"],
     module = "github.com/stretchr/testify",
-    version = "v1.7.1",
+    version = "v1.8.3",
 )
 
 go_repo(
@@ -37,7 +35,7 @@ go_repo(
 go_repo(
     licences = ["MIT"],
     module = "gopkg.in/yaml.v3",
-    version = "v3.0.0-20210107192922-496545a6307b",
+    version = "v3.0.1",
 )
 
 go_repo(
@@ -164,4 +162,22 @@ go_repo(
     download = ":github.com_please-build_buildtools_dl",
     labels = ["go_replace_directive"],
     module = "github.com/bazelbuild/buildtools",
+)
+
+go_repo(
+    licences = ["MIT"],
+    module = "github.com/peterebden/ar",
+    version = "v0.0.0-20241106141004-20dc11b778e8",
+)
+
+go_repo(
+    licences = ["MIT"],
+    module = "github.com/stretchr/objx",
+    version = "v0.5.0",
+)
+
+go_repo(
+    licences = ["BSD-2-Clause"],
+    module = "gopkg.in/check.v1",
+    version = "v0.0.0-20161208181325-20d25e280405",
 )

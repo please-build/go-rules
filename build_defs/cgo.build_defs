@@ -155,7 +155,10 @@ def cgo_library(
         name=name,
         tag='import_config',
         cmd = _write_import_config_cmd(output, import_path),
-        outs = [f'{output}.importconfig'],
+        outs = {
+            "import": [f'{output}.importconfig'],
+            "export": [f'{output}.exportconfig'],
+        },
         visibility=visibility,
         test_only=test_only,
         labels = labels,
@@ -172,9 +175,9 @@ def cgo_library(
         package = package,
         labels = ['link:plz-out/go/pkg/%s_%s' % (CONFIG.OS, CONFIG.ARCH)] + labels,
         provides = {
-            'go': ':' + name,
             'go_src': go_rule,
-            'cgo': c_rule,
+            # merge_cgo_obj requires this as well as go, so it must include the library itself or links would miss it.
+            'cgo': [':' + name, c_rule],
             'cc_hdrs': c_rule,
         },
         deps = deps,

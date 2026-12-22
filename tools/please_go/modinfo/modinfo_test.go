@@ -26,11 +26,11 @@ func TestModInfo(t *testing.T) {
 		},
 		{
 			Path:    "github.com/stretchr/testify",
-			Version: "v1.7.1",
+			Version: "v1.8.3",
 		},
 		{
 			Path:    "gopkg.in/yaml.v3",
-			Version: "v3.0.0-20210107192922-496545a6307b",
+			Version: "v3.0.1",
 		},
 	}, info.Deps)
 }

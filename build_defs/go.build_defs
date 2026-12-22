@@ -182,40 +182,34 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
     )
 
     flags = ''
-    suffix = ''
     if tags:
         flags = ' -tags ' + ','.join(tags)
     if CONFIG.GO.BUILDMODE:
-        if CONFIG.GO.BUILDMODE in ['plugin', 'shared', 'c-shared']:
-            # We don't actually build the stdlib with -buildmode plugin, we just need -buildmode shared,
-            # but it adds an extra _dynlink on the end automatically.
-            flags += f' -buildmode shared -installsuffix {CONFIG.GO.BUILDMODE}'
-            suffix = f'_{CONFIG.GO.BUILDMODE}_dynlink'
-        else:
-            flags += f' -buildmode {CONFIG.GO.BUILDMODE} -installsuffix {CONFIG.GO.BUILDMODE}'
-            suffix = f'_{CONFIG.GO.BUILDMODE}'
+        # We don't actually build the stdlib with -buildmode plugin, we just need -buildmode shared.
+        buildmode = 'shared' if CONFIG.GO.BUILDMODE in ['plugin', 'shared', 'c-shared'] else CONFIG.GO.BUILDMODE
+        flags += f' -buildmode {buildmode}'
     if CONFIG.GO.RACE:
-        suffix += '_race'
         flags += ' -race'
-    # We have to take some care to compile this in our working directory and not try to install
-    # it to the existing GOROOT, which might not be writable.
+    # Use -pkgdir to install into our working directory rather than GOROOT, which might not be writable.
+    pkg_dir = f'$OUTS_PKG/{CONFIG.OS}_{CONFIG.ARCH}'
     cmds = [
-        'GOROOT="`$TOOLS_GO env GOROOT`"',
-        'cp -r "$GOROOT/src" "$GOROOT/pkg" .',
-        f"GOROOT=$TMP_DIR $TOOLS_GO install{flags} --trimpath std",
-        "rm -rf pkg/tool pkg/include",
-        "mv pkg $OUTS_PKG",
-        f'find "$OUTS_PKG" -name "*.a" | sed -e "s=^$OUTS_PKG/{CONFIG.OS}_{CONFIG.ARCH}{suffix}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/$OUTS_PKG"/{CONFIG.OS}_{CONFIG.ARCH}{suffix}/{{}}.a" | sort -u > $OUTS_IC',
-        '$TOOLS_PLZGO m -m "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
+        f'$TOOLS_GO install{flags} -trimpath -pkgdir "$TMP_DIR/{pkg_dir}" std',
+        f'find "{pkg_dir}" -name "*.a" | sed -e "s=^{pkg_dir}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/{pkg_dir}"/{{}}.a" | sort -u > $OUTS_IC',
+        '$TOOLS_PLZGO module_info --module_path "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
+        # Derive a much slimmer version with only the export data, which is all that's needed to compile against it.
+        '$TOOLS_PLZGO extract_export_info --input "$OUTS_PKG" --output "$OUTS_EXP" --export_config "$OUTS_EC"',
     ]
     cmd = " && ".join(cmds)
-    return genrule(
+    full = build_rule(
         name = name,
-        srcs = {"srcs": [srcs]},
+        tag = "compile",
+        srcs = [srcs],
         outs = {
             "pkg": [name + "/pkg"],
             "ic": [f"{name}/{name}.importconfig"],
             "pkg_info": [name + "/pkg_info.json"],
+            "exp": [name + "/pkg_export"],
+            "ec": [f"{name}/{name}.exportconfig"],
         },
         cmd = f"export CGO_ENABLED=1 && {cmd}" if CONFIG.GO.CGO_ENABLED else cmd,
         tools = {
@@ -227,8 +221,27 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
             "GOARCH": CONFIG.ARCH,
             "GODEBUG": "installgoroot=all",
         },
-        labels = ["go_pkg_info", "go_stdlib", "go"] + labels,
+        labels = ["go_pkg_info", "go_stdlib", "go"],
         output_is_complete = True,
+        visibility = visibility,
+    )
+    export = filegroup(
+        name = name,
+        tag = "export",
+        srcs = [full + "|exp", full + "|ec"],
+        visibility = visibility,
+    )
+    return filegroup(
+        name = name,
+        srcs = [
+            full + "|pkg",
+            full + "|ic",
+            full + "|pkg_info"
+        ],
+        provides = {
+            "go_export": [export],
+        },
+        labels = labels,
         visibility = visibility,
     )
 
@@ -287,6 +300,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     cover = cover and CONFIG.BUILD_CONFIG == "cover"
     package = package or name
     out = package + '.a'
+    xout = package + '.x'
     link_labels = []
     src_labels = []
     private = out.startswith('_')
@@ -330,16 +344,19 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
     if CONFIG.GO.STDLIB:
         deps += _stdlib()
 
-    if _generate_import_config:
+    # Normally the compile rule writes these, but with asm the final outputs come from a later step.
+    if _generate_import_config and asm_srcs:
         import_cfg = build_rule(
             name=name,
             tag='import_config',
             cmd = _write_import_config_cmd(package, import_path),
-            outs = [f'{package}.importconfig'],
+            outs = {
+                "import": [f'{package}.importconfig'],
+                "export": [f'{package}.exportconfig'],
+            },
             visibility=visibility,
             test_only=test_only,
             labels=labels,
-            licences = licences,
         )
         exported_deps = [import_cfg]
     else:
@@ -428,7 +445,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             srcs = {
                 'asm': asm_srcs,
                 'hdrs': [hdrs_rule],
-                'goasm': [lib_rule + '|h'],
+                'goasm': [lib_rule + '_compile|h'],
             },
             outs = [name + "#" + (splitext(basename(a)))[0] + ".o" for a in asm_srcs],
             building_description = 'Assembling...',
@@ -456,14 +473,22 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             deps = [transitive_headers],
             licences = licences,
         )
-        provides = {'go': ':' + name, 'go_src': lib_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
+        export_rule = _export_data(
+            name = name,
+            lib = lib_rule,
+            out = xout,
+            exported_deps = exported_deps,
+            visibility = visibility,
+            test_only = test_only,
+        )
+        provides = {'go_export': export_rule, 'go_src': lib_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
         return build_rule(
             name = name,
             srcs = {
-                'lib': [lib_rule + '|o'],
+                'lib': [lib_rule],
                 'asm': [asm_rule],
             },
-            outs=[out],
+            outs = [out],
             tools=[CONFIG.GO.GO_TOOL],
             cmd = 'cp $SRCS_LIB "$OUT" && chmod +w "$OUT" && "$TOOL" tool pack r "$OUT" $SRCS_ASM',
             visibility = visibility,
@@ -473,7 +498,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             provides = provides,
             test_only = test_only,
             exported_deps = exported_deps,
-            deps = deps,
+            deps = deps + [export_rule],
             licences = licences,
         )
 
@@ -484,11 +509,15 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         srcs=srcs,
         exported_deps=deps,
         visibility=visibility,
-        requires=['go'],
+        requires=['go_export', 'go'],
         labels = labels + src_labels,
         test_only=test_only,
     )
-    provides = {'go': ':' + name, 'go_src': src_rule, 'modinfo': modinfo, 'hdrs': hdrs_rule}
+    provides = {
+        'go_src': src_rule,
+        'modinfo': modinfo,
+        'hdrs': hdrs_rule,
+    }
 
     # Package info rule for the Go packages driver
     if _generate_pkg_info:
@@ -513,13 +542,15 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         'res': resources,
         'abi': [_abi],
     }
+    outs = {
+        'o': [out],
+        'x': [xout],
+    }
     if _abi:
-        outs = {
-            'o': [out],
-            'h': [name + '.h'],
-        }
-    else:
-        outs = [out]
+        outs['h'] = [name + '.h']
+    if _generate_import_config:
+        outs['import'] = [f'{package}.importconfig']
+        outs['export'] = [f'{package}.exportconfig']
     if pgo_file:
         srcs['pgo'] = [pgo_file]
 
@@ -535,9 +566,12 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         pgo_file=pgo_file,
         large_package=_is_large_package,
     )
-
-    return build_rule(
+    if _generate_import_config:
+        write_config_cmd = _write_import_config_cmd(package, import_path)
+        cmds = {k: f'{cmd} && {write_config_cmd}' for k, cmd in cmds.items()}
+    compile_rule = build_rule(
         name = name,
+        tag = 'compile',
         srcs = srcs,
         deps = deps + [hdrs_rule],
         internal_deps = [src_rule],
@@ -545,15 +579,56 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         cmd = cmds,
         visibility = visibility,
         building_description = "Compiling...",
-        requires = ['go'],
-        provides = provides,
-        labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
+        requires = ['go_export', 'go'],
         test_only = test_only,
         tools = tools,
         needs_transitive_deps = _needs_transitive_deps,
-        exported_deps = exported_deps,
         src_list_files = _is_large_package,
         licences = licences,
+    )
+    # These will break out the type exports and full outputs separately.
+    export_rule = filegroup(
+        name = name,
+        tag = "export",
+        srcs = [compile_rule + "|x"] + ([compile_rule + "|export"] if _generate_import_config else []),
+        visibility = visibility,
+        test_only = test_only,
+    )
+    provides['go_export'] = export_rule
+    if _generate_import_config:
+        # This is separate so that the only output of the main target is still the .a file.
+        exported_deps = [filegroup(
+            name = name,
+            tag = "import_config",
+            srcs = [compile_rule + "|import"],
+            visibility = visibility,
+            test_only = test_only,
+        )]
+    return filegroup(
+        name = name,
+        srcs = [compile_rule + "|o"],
+        provides = provides,
+        deps = deps + [hdrs_rule, export_rule],
+        output_is_complete = False,
+        exported_deps = exported_deps,
+        labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
+        visibility = visibility,
+        test_only = test_only,
+    )
+
+def _export_data(name:str, lib:str, out:str, exported_deps:list, visibility:list, test_only:bool):
+    """Exposes the export data of an internal go_library under the name of the target that wraps it.
+
+    Anything the wrapper adds (assembled or C objects) is only relevant to the linker, so this is unchanged."""
+    return build_rule(
+        name = name,
+        tag = "export",
+        srcs = [lib + "_export"],
+        outs = [out],
+        cmd = 'cp $SRCS "$OUT"',
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
     )
 
 def _generate_pkg_import_cfg_cmd(name, out, pkg_location, handle_basename_eq_dirname=False):
@@ -601,7 +676,7 @@ def _trim_import_path(pkg):
 
 def _write_import_config_cmd(package, import_path):
     import_path = _get_import_path(package, import_path)
-    return f"echo packagefile {import_path}=$PKG_DIR/{package}.a >> $OUT"
+    return f"echo packagefile {import_path}=$PKG_DIR/{package}.a >> $OUTS_IMPORT && echo packagefile {import_path}=$PKG_DIR/{package}.x >> $OUTS_EXPORT"
 
 def _get_import_path(package="", import_path=""):
     if import_path:
@@ -720,12 +795,20 @@ def go_binary(name:str, srcs:list=[], resources:list=None, asm_srcs:list=[], out
     )
 
 def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, tag='',
-                   linker_flags:list=[], deps=None, exported_deps=None, provides=None, package=None, labels:list=[]):
+                   linker_flags:list=[], deps=[], exported_deps=None, provides=None, package=None, labels:list=[]):
     """Defines a rule to merge a cgo object into a Go library."""
-    if o_rule:
-        cmd = 'cp $SRCS_A "$OUT" && chmod +w "$OUT" && "$TOOLS_AR" x $SRCS_O && "$TOOLS_GO" tool pack r "$OUT" *.o'
-    else:
-        cmd = 'cp $SRCS_A "$OUT" && chmod +w "$OUT" && "$TOOLS_AR" x $PKG_DIR/*#c.a && "$TOOLS_GO" tool pack r "$OUT" *.o'
+    c_objs = '$SRCS_O' if o_rule else '$PKG_DIR/*#c.a'
+    cmd = f'cp $SRCS_A "$OUT" && chmod +w "$OUT" && "$TOOLS_AR" x {c_objs} && "$TOOLS_GO" tool pack r "$OUT" *.o'
+    out = package or name
+    provides = provides or {}
+    provides['go_export'] = _export_data(
+        name = f'_{name}#{tag}' if tag else name,
+        lib = a_rule,
+        out = out + '.x',
+        exported_deps = exported_deps,
+        visibility = visibility,
+        test_only = test_only,
+    )
 
     return build_rule(
         name = name,
@@ -734,7 +817,7 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
             'a': [a_rule],
             'o': [o_rule] if o_rule else [],
         },
-        outs = [(package or name) + '.a'],
+        outs = [out + '.a'],
         cmd = cmd,
         tools = {
             'go': [CONFIG.GO.GO_TOOL],
@@ -745,7 +828,7 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
         labels = ['cc:ld:' + flag for flag in linker_flags] + labels,
         requires = ['go', 'cgo'],
         provides = provides,
-        deps = deps,
+        deps = deps + [provides['go_export']],
         exported_deps = exported_deps,
     )
 
@@ -828,7 +911,10 @@ def go_test(name:str, srcs:list, resources:list=None, data:list|dict=None, deps:
     import_config = build_rule(
         name=f'_{name}#lib_import_config',
         cmd = _write_import_config_cmd(archive_name, test_package),
-        outs = [f'{test_package}.importconfig'],
+        outs = {
+            "import": [f'{test_package}.importconfig'],
+            "export": [f'{test_package}.exportconfig'],
+        },
         visibility = visibility,
         test_only = True,
         labels = labels,
@@ -1005,7 +1091,10 @@ def go_benchmark(name:str, srcs:list, resources:list=None, data:list|dict=None, 
     import_config = build_rule(
         name=f'_{name}#lib_import_config',
         cmd = _write_import_config_cmd(test_package, test_package),
-        outs = [f'{test_package}.importconfig'],
+        outs = {
+            "import": [f'{test_package}.importconfig'],
+            "export": [f'{test_package}.exportconfig'],
+        },
         visibility=visibility,
         test_only=True,
         labels=labels,
@@ -1518,6 +1607,8 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
               patch:list|str=[], build_tags:list=CONFIG.GO.BUILD_TAGS):
     """Defines a dependency on a third-party Go module.
 
+    Deprecated in favour of go_repo.
+
     Note that unlike a normal `go get` call, this does *not* install transitive dependencies.
     You will need to add those as separate rules; `go list -f '{{.Deps}}' <package>` can be
     useful to discover what they should be.
@@ -1630,8 +1721,12 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
         deps = [a_rule],
         visibility = visibility,
         test_only = test_only,
-        cmd = _generate_pkg_import_cfg_cmd(name, '"$OUT"', '"$PKG_DIR"', True),
-        outs = [f'{name}.importconfig'],
+        # We don't split the export data out of these, so both configs refer to the same archives.
+        cmd = _generate_pkg_import_cfg_cmd(name, '"$OUTS_IMPORT"', '"$PKG_DIR"', True) + ' && cp "$OUTS_IMPORT" "$OUTS_EXPORT"',
+        outs = {
+            "import": [f'{name}.importconfig'],
+            "export": [f'{name}.exportconfig'],
+        },
     )
 
     provides = {
@@ -1645,7 +1740,7 @@ def go_module(name:str='', module:str, version:str='', download:str='', deps:lis
         pkg_info = _go_pkg_info(
             name = name,
             srcs = [download],
-            importconfig = import_config,
+            importconfig = import_config + "|import",
             module = module,
             test_only = test_only,
             install = installpkg,
@@ -1760,7 +1855,9 @@ def _go_library_cmds(name, import_path:str="", complete=True, all_srcs=False, co
     """Returns the commands to run for building a Go library."""
     complete_flag = '-complete ' if complete else ''
     embed_flag = ' -embedcfg $SRCS_EMBED' if embedcfg else ''
-    out_cmd = ' -o "$OUTS_O" -symabis $SRCS_ABI -asmhdr "$OUTS_H"' if abi else ' -o "$OUT"'
+    out_cmd = ' -linkobj "$OUTS_O" -o "$OUTS_X"'
+    if abi:
+        out_cmd += ' -symabis $SRCS_ABI -asmhdr "$OUTS_H"'
     srcs_var = '$(cat _plz/named_srcs/go)' if large_package else '$SRCS_GO'
 
     if CONFIG.GO.GO_COMPILE_TOOL:
@@ -1786,8 +1883,8 @@ def _go_library_cmds(name, import_path:str="", complete=True, all_srcs=False, co
 
     gen_import_cfg = _set_go_env()
     if not CONFIG.GO.STDLIB:
-        gen_import_cfg += ' && ' + _generate_pkg_import_cfg_cmd(name, "goroot.importconfig", '"$GOROOT"')
-    gen_import_cfg += ' && ' + _aggregate_import_cfg_cmd()
+        gen_import_cfg += ' && ' + _generate_pkg_import_cfg_cmd(name, "goroot.exportconfig", '"$GOROOT"')
+    gen_import_cfg += ' && find . -name "*.exportconfig" | xargs -I{} cat {} | sort -u >> importconfig'
     prefix = ('export SRCS_GO="$PKG_DIR/*.go"; ' + gen_import_cfg) if all_srcs else gen_import_cfg
 
     cmds = {
