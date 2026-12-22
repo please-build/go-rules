@@ -1,6 +1,9 @@
 package packages
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,4 +90,41 @@ func TestPackagesToResponse_Deduplicates(t *testing.T) {
 			assert.Equal(t, tc.wantRoots, resp.Roots)
 		})
 	}
+}
+
+// TestPackagesToResponse_ExportData checks that we only report export files that go/packages can
+// read, and that discarding them doesn't affect which packages are identified as roots.
+func TestPackagesToResponse_ExportData(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "x"), 0755))
+	writeArchive := func(name, format string) {
+		data := "go object linux amd64 go1.99 X:none\n\n$$B\n" + format + "data\n$$\n"
+		header := fmt.Sprintf("%-16s%-12d%-6d%-6d%-8s%-10d`\n", "__.PKGDEF", 0, 0, 0, "644", len(data))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("!<arch>\n"+header+data), 0644))
+	}
+	writeArchive("x/unified.a", "u")
+	writeArchive("x/private.a", "p")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "x/garbage.a"), []byte("not an archive"), 0644))
+
+	resp, err := packagesToResponse(root, []*packages.Package{
+		{ID: "unified", ExportFile: "x/unified.a"},
+		{ID: "private", ExportFile: "x/private.a"},
+		{ID: "garbage", ExportFile: "x/garbage.a"},
+		{ID: "missing", ExportFile: "x/missing.a"},
+		{ID: "runtime", GoFiles: []string{"runtime/rt.go"}},
+	}, map[string]struct{}{"x": {}})
+	require.NoError(t, err)
+
+	got := map[string]string{}
+	for _, pkg := range resp.Packages {
+		got[pkg.ID] = pkg.ExportFile
+	}
+	assert.Equal(t, map[string]string{
+		"unified": filepath.Join(root, "x/unified.a"),
+		"private": "",
+		"garbage": "",
+		"missing": "",
+		"runtime": "",
+	}, got)
+	assert.Equal(t, []string{"unified", "private", "garbage", "missing"}, resp.Roots)
 }
