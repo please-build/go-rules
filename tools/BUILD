@@ -1,11 +1,11 @@
-PLEASE_GO_VERSION = "1.27.0"
+PLEASE_GO_VERSION = "1.28.0"
 
 hashes = {
-    "darwin_amd64": "90fc018399c7bb8d963e1aae1e93f9e613e60b8a48339efb628773d38acc6167",
-    "darwin_arm64": "2df76041f473dce5ac8f71788b58b4a8fa2badb2756d719652c99a53dcc8032a",
-    "freebsd_amd64": "1547a5482ab07a760009f800b84447439e85317ccddfb115e8ab6da234c3c519",
-    "linux_amd64": "ac01deb2702b36cd6952af58f7357037a58b0e8e6a76835d6d0a2452b9cb888d",
-    "linux_arm64": "623e09f359b873b94e80609678a40dfdeae7de651c1d6a1f0c00c0ee026cb5b1",
+    "darwin_amd64": "a78345b05969bdf4afb8df4c8839f9b0b296029275ab81743518f643b1699673",
+    "darwin_arm64": "e39a5845af6fee2bd3339533a8104cce1ea223bbd6767fa0997f95e2bed22cea",
+    "freebsd_amd64": "67893670e2a50fecb0702cc3d046b94117b762c99c81ea5b85d26ce57ed0ec16",
+    "linux_amd64": "2248f8c8944b9ed6a5625950cb5fa48ff15c0fd2d3e6ea9bedf8ae19575a7e51",
+    "linux_arm64": "3a6582dc1ef3cb184bd18e55556767bb6d2bdcb69b4d847e0cdb1c752e35ff7c",
 }
 
 for a, h in hashes.items():
