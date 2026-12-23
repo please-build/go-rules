@@ -62,7 +62,10 @@ func WriteModuleInfo(importPath string, srcRoot, importconfig string, installPkg
 		} else if err != nil {
 			return fmt.Errorf("failed to import directory %s: %w", dir, err)
 		}
-		pkgs = append(pkgs, FromBuildPackageForModule(bpkg, imports[bpkg.ImportPath], true))
+		// Don't include tests for the stdlib; packages with external tests would get renamed and then
+		// dropped below since they'd no longer match the importconfig.
+		includeTests := importPath != ""
+		pkgs = append(pkgs, FromBuildPackageForModule(bpkg, imports[bpkg.ImportPath], includeTests))
 	}
 	// If we're doing the stdlib, limit it to just things in the importconfig (i.e. no cmd/ packages)
 	pkgs = slices.DeleteFunc(pkgs, func(pkg *packages.Package) bool {

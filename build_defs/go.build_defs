@@ -195,9 +195,9 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
     cmds = [
         f'$TOOLS_GO install{flags} -trimpath -pkgdir "$TMP_DIR/{pkg_dir}" std',
         f'find "{pkg_dir}" -name "*.a" | sed -e "s=^{pkg_dir}/==" | sed -e s="\.a$"== | xargs -I{{}} echo "packagefile {{}}="$PKG_DIR/{pkg_dir}"/{{}}.a" | sort -u > $OUTS_IC',
-        '$TOOLS_PLZGO module_info --module_path "" --srcs "$SRCS" --importconfig "$OUTS_IC" > $OUTS_PKG_INFO',
         # Derive a much slimmer version with only the export data, which is all that's needed to compile against it.
         '$TOOLS_PLZGO extract_export_info --input "$OUTS_PKG" --output "$OUTS_EXP" --export_config "$OUTS_EC"',
+        '$TOOLS_PLZGO module_info --module_path "" --srcs "$SRCS" --importconfig "$OUTS_EC" > $OUTS_PKG_INFO',
     ]
     cmd = " && ".join(cmds)
     full = build_rule(
@@ -221,14 +221,24 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
             "GOARCH": CONFIG.ARCH,
             "GODEBUG": "installgoroot=all",
         },
-        labels = ["go_pkg_info", "go_stdlib", "go"],
+        labels = ["go_pkg_info", "go_stdlib", "go", "go_linkobj"],
         output_is_complete = True,
+        visibility = visibility,
+    )
+    pkg_info = filegroup(
+        name = name,
+        tag = "pkg_info",
+        srcs = [full + "|pkg_info"],
+        labels = ["go_pkg_info"],
         visibility = visibility,
     )
     export = filegroup(
         name = name,
         tag = "export",
         srcs = [full + "|exp", full + "|ec"],
+        deps = [pkg_info],
+        output_is_complete = False,
+        labels = ["go"],
         visibility = visibility,
     )
     return filegroup(
@@ -241,7 +251,7 @@ def go_stdlib(name:str, tags:list=CONFIG.GO.BUILD_TAGS, labels:list=[], visibili
         provides = {
             "go_export": [export],
         },
-        labels = labels,
+        labels = ["go_pkg_info", "go_stdlib", "go", "go_linkobj"] + labels,
         visibility = visibility,
     )
 
@@ -494,7 +504,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
             visibility = visibility,
             building_description = 'Packing...',
             requires = ['go'],
-            labels = labels+link_labels,
+            labels = ['go_linkobj'] + (labels+link_labels),
             provides = provides,
             test_only = test_only,
             exported_deps = exported_deps,
@@ -580,6 +590,9 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         visibility = visibility,
         building_description = "Compiling...",
         requires = ['go_export', 'go'],
+        # This marks targets that output objects for the linker. The package driver doesn't build these; it only
+        # wants the export data. It finds that for this rule by replacing 'compile' with 'export' in the name.
+        labels = ['go_linkobj'],
         test_only = test_only,
         tools = tools,
         needs_transitive_deps = _needs_transitive_deps,
@@ -591,6 +604,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         name = name,
         tag = "export",
         srcs = [compile_rule + "|x"] + ([compile_rule + "|export"] if _generate_import_config else []),
+        labels = ["go"],
         visibility = visibility,
         test_only = test_only,
     )
@@ -612,7 +626,7 @@ def go_library(name:str, srcs:list, resources:list=[], asm_srcs:list=None, hdrs:
         output_is_complete = False,
         exported_deps = exported_deps,
         requires = ['go'],  # Needed for transitive linker walks
-        labels = labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else [],
+        labels = ['go_linkobj'] + (labels+link_labels + [f"go_package:{package_path}"] if _generate_import_config else []),
         visibility = visibility,
         test_only = test_only,
     )
@@ -628,6 +642,7 @@ def _export_data(name:str, lib:str, out:str, exported_deps:list, visibility:list
         outs = [out],
         cmd = 'cp $SRCS "$OUT"',
         exported_deps = exported_deps,
+        labels = ["go"],
         visibility = visibility,
         test_only = test_only,
     )
@@ -826,7 +841,7 @@ def merge_cgo_obj(name, a_rule, o_rule=None, visibility=None, test_only=False, t
         },
         visibility = visibility,
         test_only = test_only,
-        labels = ['cc:ld:' + flag for flag in linker_flags] + labels,
+        labels = ['go_linkobj'] + ['cc:ld:' + flag for flag in linker_flags] + labels,
         requires = ['go', 'cgo'],
         provides = provides,
         deps = deps + [provides['go_export']],
@@ -1804,7 +1819,7 @@ def _go_pkg_info(name:str, srcs:list, visibility:list, importconfig:str=None, im
             import_path =  _get_import_path("", "")
         else:
             import_path = _get_import_path(package, import_path)
-        cmd = f'$TOOL p -i "{import_path}" -m "{import_path}:$PKG_DIR/{package}.a"'
+        cmd = f'$TOOL p -i "{import_path}" -m "{import_path}:$PKG_DIR/{package}.x"'
         if subrepo:
             cmd = f"{cmd} -s {subrepo}"
         if module:

@@ -238,6 +238,10 @@ func findFilePattern(rootpath, pattern string) string {
 	return filepath.Join(rootpath, pattern)
 }
 
+// linkObjLabel is the label our build rules put on targets that output objects for the linker.
+// Versions of the rules that don't separate those from the export data don't have it.
+const linkObjLabel = "go_linkobj"
+
 // loadPackageInfo loads all the package information by executing Please.
 // A cooler way of handling this in future would be to do this in-process; for that we'd
 // need to define the SDK we keep talking about as a supported programmatic interface.
@@ -245,6 +249,8 @@ func loadPackageInfo(files []string, mode packages.LoadMode) ([]*packages.Packag
 	if len(files) == 0 {
 		return []*packages.Package{}, nil
 	}
+
+	exportData := (mode & packages.NeedExportFile) != 0
 
 	// Pipes for whatinputs -> [deps, filter]
 	whatinputsR, whatinputsW, err := os.Pipe()
@@ -274,21 +280,40 @@ func loadPackageInfo(files []string, mode packages.LoadMode) ([]*packages.Packag
 		return nil, err
 	}
 
+	// Pipes for whatinputs -> exports -> build (only used if we need export data)
+	exportsInR, exportsInW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	exportsOutR, exportsOutW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+
 	whatinputs := plz("query", "whatinputs", "--ignore_unknown", "--hidden", "-")
 	whatinputs.Stdin = strings.NewReader(strings.Join(files, "\n"))
 	whatinputs.Stdout = whatinputsW
 
 	args := []string{"-", "--hidden", "-i", "go_pkg_info", "-i", "go_src"}
-	if (mode & packages.NeedExportFile) != 0 {
+	if exportData {
 		args = append(args, "-i", "go")
 	}
+	// N.B. We can't exclude the linker objects here, we need to walk through them to find all the dependencies.
 	deps := plz(append([]string{"query", "deps"}, args...)...)
 	deps.Stdin = depsInR
 	deps.Stdout = depsOutW
 
+	if exportData {
+		// Leave out anything that's only of interest to the linker.
+		args = append(args, "-e", linkObjLabel)
+	}
 	filter := plz(append([]string{"query", "filter"}, args...)...)
 	filter.Stdin = filterInR
 	filter.Stdout = filterOutW
+
+	exports := plz("query", "filter", "-", "--hidden", "-i", linkObjLabel)
+	exports.Stdin = exportsInR
+	exports.Stdout = exportsOutW
 
 	build := plz("build", "-")
 	build.Stdin = buildInR
@@ -303,34 +328,34 @@ func loadPackageInfo(files []string, mode packages.LoadMode) ([]*packages.Packag
 	} else if err := build.Start(); err != nil {
 		return nil, err
 	}
-
-	// Duplicate whatinputs output to deps and filter
-	go func() {
-		defer depsInW.Close()
-		defer filterInW.Close()
-		io.Copy(io.MultiWriter(depsInW, filterInW), whatinputsR)
-	}()
-
-	// Merge deps and filter outputs to build input
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	wg.Add(2)
-	copyLines := func(r io.Reader) {
-		defer wg.Done()
-		scanner := bufio.NewScanner(r)
-		for scanner.Scan() {
-			mu.Lock()
-			buildInW.Write(scanner.Bytes())
-			buildInW.Write([]byte{'\n'})
-			mu.Unlock()
+	if exportData {
+		if err := exports.Start(); err != nil {
+			return nil, err
 		}
 	}
-	go copyLines(depsOutR)
-	go copyLines(filterOutR)
-	go func() {
-		wg.Wait()
-		buildInW.Close()
-	}()
+
+	if exportData {
+		// Duplicate whatinputs output to deps, filter and exports
+		rootsR, rootsW := io.Pipe()
+		go func() {
+			defer depsInW.Close()
+			defer rootsW.Close()
+			defer exportsInW.Close()
+			io.Copy(io.MultiWriter(depsInW, rootsW, exportsInW), whatinputsR)
+		}()
+		// Deps goes via filter as well in this case, to remove the linker objects from it
+		mergeLines(filterInW, rootsR, depsOutR)
+		mergeLines(buildInW, filterOutR, exportTargets(exportsOutR))
+	} else {
+		// Duplicate whatinputs output to deps and filter
+		go func() {
+			defer depsInW.Close()
+			defer filterInW.Close()
+			io.Copy(io.MultiWriter(depsInW, filterInW), whatinputsR)
+		}()
+		// Merge deps and filter outputs to build input
+		mergeLines(buildInW, depsOutR, filterOutR)
+	}
 
 	log.Debug("Waiting for plz query whatinputs...")
 	if err := whatinputs.Wait(); err != nil {
@@ -350,6 +375,14 @@ func loadPackageInfo(files []string, mode packages.LoadMode) ([]*packages.Packag
 	}
 	filterOutW.Close()
 
+	if exportData {
+		log.Debug("Waiting for plz query filter for exports...")
+		if err := exports.Wait(); err != nil {
+			return nil, handleSubprocessErr(exports, err)
+		}
+	}
+	exportsOutW.Close()
+
 	log.Debug("Waiting for plz build...")
 	if err := build.Wait(); err != nil {
 		return nil, handleSubprocessErr(build, err)
@@ -361,9 +394,50 @@ func loadPackageInfo(files []string, mode packages.LoadMode) ([]*packages.Packag
 	depsOutR.Close()
 	filterOutR.Close()
 	buildInR.Close()
+	exportsInR.Close()
+	exportsOutR.Close()
 
 	// Now we can read all the package info files from the build process' stdout.
 	return loadPackageInfoFiles(strings.Fields(strings.TrimSpace(build.Stdout.(*bytes.Buffer).String())))
+}
+
+// mergeLines copies lines from all the given readers to a writer in the background, and closes it once they're all done.
+func mergeLines(w io.WriteCloser, rs ...io.Reader) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wg.Add(len(rs))
+	for _, r := range rs {
+		go func() {
+			defer wg.Done()
+			scanner := bufio.NewScanner(r)
+			for scanner.Scan() {
+				mu.Lock()
+				w.Write(scanner.Bytes())
+				w.Write([]byte{'\n'})
+				mu.Unlock()
+			}
+		}()
+	}
+	go func() {
+		wg.Wait()
+		w.Close()
+	}()
+}
+
+// exportTargets reads a series of targets and returns those providing export data for any that are compile rules.
+// Dependencies on other packages go via these already, but nothing refers to them for the packages we were asked about.
+func exportTargets(r io.Reader) io.Reader {
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			if before, ok := strings.CutSuffix(strings.TrimSpace(scanner.Text()), "compile"); ok {
+				fmt.Fprintf(pw, "%sexport\n", before)
+			}
+		}
+	}()
+	return pr
 }
 
 // loadPackageInfoFiles loads the given set of package info files

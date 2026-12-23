@@ -1,6 +1,6 @@
 module github.com/please-build/go-rules
 
-go 1.26
+go 1.26.0
 
 ignore (
 	plz-out
@@ -13,10 +13,10 @@ require (
 	github.com/peterebden/ar v0.0.0-20241106141004-20dc11b778e8
 	github.com/peterebden/go-cli-init/v5 v5.2.1
 	github.com/stretchr/testify v1.8.3
-	golang.org/x/mod v0.40.0
-	golang.org/x/sync v0.22.0
+	golang.org/x/mod v0.44.0
+	golang.org/x/sync v0.25.0
 	golang.org/x/term v0.45.0
-	golang.org/x/tools v0.49.0
+	golang.org/x/tools v0.54.0
 )
 
 require (
@@ -25,7 +25,7 @@ require (
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	github.com/thought-machine/go-flags v1.7.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/op/go-logging.v1 v1.0.0-20160211212156-b2cb9fa56473 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect

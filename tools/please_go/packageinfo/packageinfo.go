@@ -110,7 +110,8 @@ func fromBuildPackage(
 	}
 
 	if subrepo != "" {
-		_, pkgPath, ok := strings.Cut(exportFile, bpkg.ImportPath)
+		// Cut on the module, not the import path, so we retain the package's directory within the subrepo.
+		_, pkgPath, ok := strings.Cut(exportFile, module)
 		if !ok {
 			return nil, fmt.Errorf("Cannot determine export file path for package %s from %s", bpkg.ImportPath, exportFile)
 		}

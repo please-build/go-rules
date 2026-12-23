@@ -1,3 +1,9 @@
+Version 1.28.1
+--------------
+    * Fix export file paths in package info for subpackages of third-party modules
+    * Fix stdlib packages with external tests being missing from package info
+    * Update golang.org/x/tools to v0.54.0
+
 Version 1.28.0
 --------------
     * Adds a new `extract_import_info` command which takes type information from a tree of
