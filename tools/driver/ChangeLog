@@ -1,6 +1,7 @@
 Version 0.9.1
 -------------
-    * Update golang.org/x/tools to v0.54.0, which supports export data from the latest Go versions
+    * Only request export data, not objects for the linker, when the version of go-rules in use separates them
+    * Update golang.org/x/tools to v0.54.0
 
 Version 0.9.0
 -------------

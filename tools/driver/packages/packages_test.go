@@ -1,6 +1,8 @@
 package packages
 
 import (
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,4 +89,17 @@ func TestPackagesToResponse_Deduplicates(t *testing.T) {
 			assert.Equal(t, tc.wantRoots, resp.Roots)
 		})
 	}
+}
+
+func TestExportTargets(t *testing.T) {
+	const input = `//tools/driver/packages:_packages#compile
+//test/cgo:_cgo#go_compile
+//test/cgo:cgo
+`
+	const expected = `//tools/driver/packages:_packages#export
+//test/cgo:_cgo#go_export
+`
+	b, err := io.ReadAll(exportTargets(strings.NewReader(input)))
+	require.NoError(t, err)
+	assert.Equal(t, expected, string(b))
 }
