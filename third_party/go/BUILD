@@ -1,4 +1,7 @@
-subinclude("//build_defs:go")
+subinclude(
+    "//build_defs:go",
+    "///go//build_defs:go",
+)
 
 go_toolchain(
     name = "toolchain",
@@ -47,7 +50,7 @@ go_repo(
 go_repo(
     licences = ["BSD-3-Clause"],
     module = "golang.org/x/sys",
-    version = "v0.47.0",
+    version = "v0.51.0",
 )
 
 go_repo(
@@ -71,7 +74,7 @@ go_repo(
 go_repo(
     licences = ["BSD-3-Clause"],
     module = "golang.org/x/mod",
-    version = "v0.40.0",
+    version = "v0.44.0",
 )
 
 go_repo(
@@ -83,7 +86,7 @@ go_repo(
 go_repo(
     licences = ["BSD-3-Clause"],
     module = "golang.org/x/tools",
-    version = "v0.49.0",
+    version = "v0.54.0",
 )
 
 go_repo(
@@ -107,7 +110,7 @@ go_repo(
 go_repo(
     licences = ["BSD-3-Clause"],
     module = "golang.org/x/sync",
-    version = "v0.22.0",
+    version = "v0.25.0",
 )
 
 go_repo(

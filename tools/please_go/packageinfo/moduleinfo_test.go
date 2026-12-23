@@ -253,3 +253,24 @@ import "github.com/example/lib"
 	require.Contains(t, fooPkg.Imports, "github.com/example/lib")
 	assert.Equal(t, "vendor/github.com/example/lib", fooPkg.Imports["github.com/example/lib"].ID)
 }
+
+// TestWriteModuleInfo_StdlibExternalTests checks that stdlib packages aren't lost if they have external tests.
+func TestWriteModuleInfo_StdlibExternalTests(t *testing.T) {
+	tmpDir := t.TempDir()
+	icFile := filepath.Join(tmpDir, "importconfig")
+	require.NoError(t, os.WriteFile(icFile, []byte("packagefile runtime=export/runtime.x\n"), 0644))
+	dir := filepath.Join(tmpDir, "runtime")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "runtime.go"), []byte("package runtime\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "runtime_test.go"), []byte("package runtime_test\n\nimport \"testing\"\n"), 0644))
+
+	var buf bytes.Buffer
+	require.NoError(t, WriteModuleInfo("", tmpDir, icFile, nil, &buf))
+
+	var pkgs []*packages.Package
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &pkgs))
+	require.Len(t, pkgs, 1)
+	assert.Equal(t, "runtime", pkgs[0].ID)
+	assert.Equal(t, "export/runtime.x", pkgs[0].ExportFile)
+	assert.Equal(t, []string{filepath.Join(dir, "runtime.go")}, pkgs[0].GoFiles)
+}

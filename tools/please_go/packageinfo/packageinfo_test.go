@@ -132,3 +132,39 @@ func TestHello(t *testing.T) {
 
 	assert.Equal(t, expected, pkgs)
 }
+
+func TestWritePackageInfo_Subrepo(t *testing.T) {
+	for _, tc := range []struct {
+		name, importPath, dir, exportFile, expected string
+	}{
+		{
+			name:       "module root",
+			importPath: "example.com/mod",
+			dir:        "pkg/linux_amd64/example.com/mod",
+			exportFile: "pkg/linux_amd64/example.com/mod/mod.x",
+			expected:   "third_party/go/example.com_mod/mod.x|pkg/linux_amd64/example.com/mod/mod.x",
+		},
+		{
+			name:       "subpackage",
+			importPath: "example.com/mod/a/b",
+			dir:        "pkg/linux_amd64/example.com/mod/a/b",
+			exportFile: "pkg/linux_amd64/example.com/mod/a/b/b.x",
+			expected:   "third_party/go/example.com_mod/a/b/b.x|pkg/linux_amd64/example.com/mod/a/b/b.x",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.MkdirAll(tc.dir, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(tc.dir, "x.go"), []byte("package x\n"), 0644))
+
+			var buf bytes.Buffer
+			imports := map[string]string{tc.importPath: tc.exportFile}
+			require.NoError(t, WritePackageInfo(tc.importPath, tc.dir, imports, "third_party/go/example.com_mod", "example.com/mod", false, &buf))
+
+			var pkgs []*packages.Package
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &pkgs))
+			require.Len(t, pkgs, 1)
+			assert.Equal(t, tc.expected, pkgs[0].ExportFile)
+		})
+	}
+}
